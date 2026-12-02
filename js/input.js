@@ -12,6 +12,8 @@ window.JadeBellows.Input = (function () {
     left: false,
     right: false,
   };
+  let interactQueued = false;
+  let restartQueued = false;
 
   const PREVENT_SCROLL_KEYS = new Set([
     "ArrowUp",
@@ -24,6 +26,13 @@ window.JadeBellows.Input = (function () {
   function onKeyDown(event) {
     if (PREVENT_SCROLL_KEYS.has(event.code)) {
       event.preventDefault();
+    }
+    if (!event.repeat) {
+      if (event.code === "Space" || event.code === "KeyE") {
+        interactQueued = true;
+      } else if (event.code === "KeyR") {
+        restartQueued = true;
+      }
     }
     activeKeys.add(event.code);
   }
@@ -65,6 +74,22 @@ window.JadeBellows.Input = (function () {
       btn.addEventListener("pointercancel", release);
       btn.addEventListener("pointerleave", release);
     });
+
+    const interactBtn = document.getElementById("btn-interact");
+    if (interactBtn) {
+      interactBtn.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        interactQueued = true;
+      });
+    }
+
+    const restartBtn = document.getElementById("btn-restart");
+    if (restartBtn) {
+      restartBtn.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        restartQueued = true;
+      });
+    }
   }
 
   function init() {
@@ -104,8 +129,26 @@ window.JadeBellows.Input = (function () {
     return { x, y };
   }
 
+  function consumeInteract() {
+    if (!interactQueued) {
+      return false;
+    }
+    interactQueued = false;
+    return true;
+  }
+
+  function consumeRestart() {
+    if (!restartQueued) {
+      return false;
+    }
+    restartQueued = false;
+    return true;
+  }
+
   return {
     init,
     getMoveVector,
+    consumeInteract,
+    consumeRestart,
   };
 })();

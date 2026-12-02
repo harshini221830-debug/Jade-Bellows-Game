@@ -20,6 +20,35 @@ window.JadeBellows.CONFIG = {
   PLAYER_SPEED: 225,      // Pixels per second
   PLAYER_HITBOX_HALF: 16, // 32x32 collision box inside a 64x64 tile for smooth doorway movement
 
+  // Phase 2 Core Mechanics tuning
+  BLADDER: {
+    MAX_AIR: 100,
+    SUPPLY_RATE: 65,          // Air delivered per second while compressed
+    REINFLATE_RATE: 45,       // Air restored per second when player steps off
+    COMPRESS_ANIM_SPEED: 5.0, // Visual squish speed
+    RESTORE_ANIM_SPEED: 3.5,  // Visual restore speed
+    TRIGGER_RADIUS: 28,       // Distance from bladder center to trigger compression
+  },
+
+  BELLOWS: {
+    MAX_PRESSURE: 100,
+    PUMP_COST: 25,          // Pressure consumed per bellows pump
+    PUMP_COOLDOWN: 0.25,    // Seconds between pumps
+    INTERACT_RADIUS: 72,    // Distance from bellows center to allow Space / E
+    HEAT_PER_PUMP: 22,      // Direct heat pulse sent to connected hearth
+    LINKED_HEAT_SHARE: 0.45,// Fraction of heat shared to linked hearths
+  },
+
+  HEARTH: {
+    START_TEMP: 25,
+    MAX_TEMP: 100,
+    TARGET_MIN: 65,
+    TARGET_MAX: 85,
+    COOLING_RATE: 2.2,      // Degrees cooled per second in Level 1
+  },
+
+  LEVEL1_STABILIZE_SECONDS: 2.5,
+
   // Tile type IDs used in level grids
   TILES: {
     STONE: 0,      // Walkable imperial terrace flagstone

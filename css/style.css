@@ -90,6 +90,9 @@ body {
 }
 
 .controls-hint {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   font-size: 0.82rem;
   color: var(--text-muted);
 }
@@ -176,7 +179,41 @@ kbd {
 
   #touch-controls {
     display: flex;
+    align-items: center;
     justify-content: center;
+    gap: 24px;
     padding-top: 2px;
   }
+}
+
+.touch-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.action-btn {
+  appearance: none;
+  min-width: 76px;
+  padding: 12px 14px;
+  border: 1px solid var(--accent-jade);
+  border-radius: 10px;
+  background: rgba(60, 208, 144, 0.22);
+  color: var(--text-light);
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.action-btn.secondary {
+  border-color: var(--border-jade);
+  background: rgba(20, 44, 38, 0.88);
+  color: var(--accent-gold);
+  padding: 8px 14px;
+  font-size: 0.8rem;
+}
+
+.action-btn:active {
+  transform: scale(0.95);
 }
