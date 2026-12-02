@@ -1,0 +1,182 @@
+/* ==========================================================================
+   Jade Bellows — Responsive Stylesheet (Phase 1)
+   ========================================================================== */
+
+:root {
+  --bg-deep: #091311;
+  --bg-panel: #10211d;
+  --border-jade: #2a5c4e;
+  --accent-jade: #48d597;
+  --accent-gold: #e5c16c;
+  --text-light: #e8f3ee;
+  --text-muted: #98b5aa;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at top, #152b25 0%, var(--bg-deep) 70%);
+  color: var(--text-light);
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#game-shell {
+  width: 100%;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 14px;
+}
+
+/* Top Bar */
+#top-bar {
+  width: min(960px, 96vw);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  background: rgba(16, 33, 29, 0.9);
+  border: 1px solid var(--border-jade);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.jade-gem {
+  width: 14px;
+  height: 14px;
+  background: linear-gradient(135deg, #7ef3bf, var(--accent-jade), #1c7c57);
+  transform: rotate(45deg);
+  border: 1px solid #b5fce0;
+  border-radius: 2px;
+  box-shadow: 0 0 10px rgba(72, 213, 151, 0.55);
+}
+
+.brand h1 {
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--accent-gold);
+}
+
+.phase-badge {
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(72, 213, 151, 0.14);
+  border: 1px solid rgba(72, 213, 151, 0.35);
+  color: var(--accent-jade);
+}
+
+.controls-hint {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  margin: 0 1px;
+  font-family: inherit;
+  font-size: 0.74rem;
+  color: var(--text-light);
+  background: #1a332d;
+  border: 1px solid #356859;
+  border-radius: 4px;
+}
+
+/* Responsive 960x640 (3:2) Canvas Container */
+#stage-container {
+  position: relative;
+  width: min(96vw, calc((100dvh - 88px) * 1.5), 960px);
+  aspect-ratio: 3 / 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--border-jade);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0c1a17;
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.55),
+    inset 0 0 0 1px rgba(229, 193, 108, 0.18);
+}
+
+#game-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Touch Controls (hidden on desktop, visible on touch / small screens) */
+#touch-controls {
+  display: none;
+}
+
+.dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 46px);
+  grid-template-rows: repeat(3, 46px);
+  gap: 5px;
+}
+
+.dpad-btn {
+  appearance: none;
+  border: 1px solid var(--border-jade);
+  border-radius: 10px;
+  background: rgba(20, 44, 38, 0.88);
+  color: var(--accent-jade);
+  font-size: 1rem;
+  cursor: pointer;
+  touch-action: none;
+  transition: background 0.1s ease, transform 0.1s ease;
+}
+
+.dpad-btn:active,
+.dpad-btn.active {
+  background: rgba(72, 213, 151, 0.3);
+  transform: scale(0.95);
+}
+
+.dpad-btn.up    { grid-column: 2; grid-row: 1; }
+.dpad-btn.left  { grid-column: 1; grid-row: 2; }
+.dpad-center    { grid-column: 2; grid-row: 2; }
+.dpad-btn.right { grid-column: 3; grid-row: 2; }
+.dpad-btn.down  { grid-column: 2; grid-row: 3; }
+
+@media (max-width: 780px), (pointer: coarse) {
+  .controls-hint {
+    display: none;
+  }
+
+  #stage-container {
+    width: min(96vw, calc((100dvh - 230px) * 1.5), 960px);
+  }
+
+  #touch-controls {
+    display: flex;
+    justify-content: center;
+    padding-top: 2px;
+  }
+}
