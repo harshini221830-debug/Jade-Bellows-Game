@@ -217,3 +217,9 @@ kbd {
 .action-btn:active {
   transform: scale(0.95);
 }
+
+/* Improve keyboard accessibility for game buttons */
+button:focus-visible {
+    outline: 3px solid #f4d35e;
+    outline-offset: 4px;
+}
