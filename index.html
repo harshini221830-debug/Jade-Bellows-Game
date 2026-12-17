@@ -1,12 +1,18 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Jade Bellows — Imperial Terrace Puzzle</title>
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+ <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jade Bellows | 2D Puzzle Adventure</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>💎</text></svg>" />
+  <meta name="description" content="Play Jade Bellows, an exciting 2D puzzle game where you control air, operate bellows, and balance furnace temperatures across challenging levels." />
+  <meta name="theme-color" content="#123c35" />
+  <meta name="msapplication-TileColor" content="#123c35" />
+  <meta name="apple-mobile-web-app-title" content="Jade Bellows" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
-<body>
+<body lang="en">
   <div id="game-shell">
     <!-- Top Info Bar -->
     <header id="top-bar">
@@ -24,21 +30,21 @@
 
     <!-- Responsive Canvas Stage (960x640 logical space) -->
     <main id="stage-container">
-      <canvas id="game-canvas" width="960" height="640" aria-label="Jade Bellows game area"></canvas>
+     <canvas id="game-canvas" width="960" height="640" aria-label="Jade Bellows game area" role="img" title="Jade Bellows game" lang="en"></canvas>
     </main>
 
     <!-- Touch Controls (shown automatically on mobile/touch screens) -->
-    <section id="touch-controls" aria-label="On-screen game controls">
+    <section id="touch-controls" role="group" aria-label="On-screen game controls" tabindex="0" title="Use arrow keys to move"></section>
       <div class="dpad">
-        <button type="button" class="dpad-btn up" data-dir="up" aria-label="Move Up">▲</button>
-        <button type="button" class="dpad-btn left" data-dir="left" aria-label="Move Left">◀</button>
+        <button type="button" class="dpad-btn up" data-dir="up" aria-label="Move Up" title="Move Up">▲</button>
+        <button type="button" class="dpad-btn left" data-dir="left" aria-label="Move Left" title="Move Left">◀</button>
         <div class="dpad-center" aria-hidden="true"></div>
-        <button type="button" class="dpad-btn right" data-dir="right" aria-label="Move Right">▶</button>
-        <button type="button" class="dpad-btn down" data-dir="down" aria-label="Move Down">▼</button>
+        <button type="button" class="dpad-btn right" data-dir="right" aria-label="Move Right" title="Move Right">▶</button>
+        <button type="button" class="dpad-btn down" data-dir="down" aria-label="Move Down" title="Move Down">▼</button>
       </div>
       <div class="touch-actions">
-        <button type="button" id="btn-interact" class="action-btn" aria-label="Pump Bellows">Pump</button>
-        <button type="button" id="btn-restart" class="action-btn secondary" aria-label="Restart Level">Reset</button>
+        <button type="button" id="btn-interact" class="action-btn" aria-label="Pump Bellows" title="Pump Bellows">Pump</button>
+        <button type="button" id="btn-restart" class="action-btn secondary" aria-label="Restart Level" title="Restart Level">Reset</button>
       </div>
     </section>
   </div>
@@ -49,6 +55,7 @@
   <script defer src="js/entities/bladder.js"></script>
   <script defer src="js/entities/bellows.js"></script>
   <script defer src="js/entities/hearth.js"></script>
+  <script src="js/levels/levelData.js" defer></script>
   <script defer src="js/main.js"></script>
 </body>
 </html>

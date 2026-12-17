@@ -1,797 +1,1299 @@
+
 /* ==========================================================================
-   Jade Bellows — Main Game Loop, Grid, Player & Level 1 Mechanics (Phase 2)
+   JADE BELLOWS
+   Dynamic Level Engine - Levels 1 and 2
    ========================================================================== */
 
 (function () {
-  const { CONFIG, Input, AirBladder, BellowsNode, Hearth } = window.JadeBellows;
-  const T = CONFIG.TILES;
-  const C = CONFIG.COLORS;
+    "use strict";
 
-  const canvas = document.getElementById("game-canvas");
-  const ctx = canvas.getContext("2d");
+    const {
+        CONFIG,
+        Input,
+        AirBladder,
+        BellowsNode,
+        Hearth,
+        LEVELS
+    } = window.JadeBellows;
 
-  // Level 1 Imperial Terrace Courtyard (12 columns x 8 rows)
-  const level1Grid = [
-    [T.WALL, T.WALL,  T.WALL,  T.WALL,   T.WALL,      T.WALL,      T.WALL,      T.WALL,      T.WALL,   T.WALL,  T.WALL,  T.WALL],
-    [T.WALL, T.STONE, T.STONE, T.WATER,  T.STONE,     T.STONE,     T.STONE,     T.STONE,     T.WATER,  T.STONE, T.STONE, T.WALL],
-    [T.WALL, T.STONE, T.STONE, T.BRIDGE, T.COURTYARD, T.COURTYARD, T.COURTYARD, T.COURTYARD, T.BRIDGE, T.STONE, T.STONE, T.WALL],
-    [T.WALL, T.STONE, T.STONE, T.WATER,  T.COURTYARD, T.COURTYARD, T.COURTYARD, T.COURTYARD, T.WATER,  T.STONE, T.STONE, T.WALL],
-    [T.WALL, T.STONE, T.STONE, T.WATER,  T.COURTYARD, T.COURTYARD, T.COURTYARD, T.COURTYARD, T.WATER,  T.STONE, T.STONE, T.WALL],
-    [T.WALL, T.STONE, T.STONE, T.BRIDGE, T.COURTYARD, T.COURTYARD, T.COURTYARD, T.COURTYARD, T.BRIDGE, T.STONE, T.STONE, T.WALL],
-    [T.WALL, T.STONE, T.STONE, T.WATER,  T.STONE,     T.STONE,     T.STONE,     T.STONE,     T.WATER,  T.STONE, T.STONE, T.WALL],
-    [T.WALL, T.WALL,  T.WALL,  T.WALL,   T.WALL,      T.WALL,      T.WALL,      T.WALL,      T.WALL,   T.WALL,  T.WALL,  T.WALL],
-  ];
-
-  const PLAYER_SPAWN = {
-    x: CONFIG.GRID_OFFSET_X + 6 * CONFIG.TILE_SIZE,
-    y: CONFIG.GRID_OFFSET_Y + 5.5 * CONFIG.TILE_SIZE,
-  };
-
-  // Player state (movement & collision preserved from Phase 1)
-  const player = {
-    x: PLAYER_SPAWN.x,
-    y: PLAYER_SPAWN.y,
-    facingX: 0,
-    facingY: -1,
-    walkTime: 0,
-    isMoving: false,
-  };
-
-  // Level 1 Entities: 2 Air Bladders -> 2-Node Jade Bellows -> 2 Linked Hearths
-  const bladders = [
-    new AirBladder({
-      id: "bladder-a",
-      label: "Air A",
-      col: 1,
-      row: 3,
-      targetBellowsIds: ["bellows-a"],
-    }),
-    new AirBladder({
-      id: "bladder-b",
-      label: "Air B",
-      col: 10,
-      row: 3,
-      targetBellowsIds: ["bellows-b"],
-    }),
-  ];
-
-  const bellowsNodes = [
-    new BellowsNode({
-      id: "bellows-a",
-      label: "Node A",
-      col: 5,
-      row: 4,
-      targetHearthIds: ["hearth-1"],
-    }),
-    new BellowsNode({
-      id: "bellows-b",
-      label: "Node B",
-      col: 6,
-      row: 4,
-      targetHearthIds: ["hearth-2"],
-    }),
-  ];
-
-  const hearths = [
-    new Hearth({
-      id: "hearth-1",
-      label: "H1",
-      col: 4,
-      row: 1,
-      linkedHearthIds: ["hearth-2"],
-    }),
-    new Hearth({
-      id: "hearth-2",
-      label: "H2",
-      col: 7,
-      row: 1,
-      linkedHearthIds: ["hearth-1"],
-    }),
-  ];
-
-  const bellowsById = new Map(bellowsNodes.map((node) => [node.id, node]));
-  const hearthsById = new Map(hearths.map((hearth) => [hearth.id, hearth]));
-
-  // Active conduit pulse dots showing air/heat travel between connected nodes
-  const flowPulses = [];
-
-  let lastTimestamp = 0;
-  let elapsedTime = 0;
-  let levelTime = 0;
-  let stabilizeTimer = 0;
-  let hasWon = false;
-  let airPulseTimer = 0;
-  let dpr = 1;
-
-  /**
-   * Scales canvas backing store for sharp rendering on high-DPI displays
-   * while preserving the 960x640 logical coordinate space.
-   */
-  function updateCanvasResolution() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = CONFIG.LOGICAL_WIDTH * dpr;
-    canvas.height = CONFIG.LOGICAL_HEIGHT * dpr;
-  }
-
-  /**
-   * Resets Level 1 back to initial starting conditions.
-   */
-  function resetLevel() {
-    player.x = PLAYER_SPAWN.x;
-    player.y = PLAYER_SPAWN.y;
-    player.facingX = 0;
-    player.facingY = -1;
-    player.walkTime = 0;
-    player.isMoving = false;
-
-    bladders.forEach((bladder) => bladder.reset());
-    bellowsNodes.forEach((node) => node.reset(0));
-    hearths.forEach((hearth) => hearth.reset());
-    flowPulses.length = 0;
-
-    levelTime = 0;
-    stabilizeTimer = 0;
-    hasWon = false;
-    airPulseTimer = 0;
-  }
-
-  /**
-   * Returns true if a tile blocks movement.
-   */
-  function isSolidTile(tileType) {
-    return (
-      tileType === T.WALL ||
-      tileType === T.WATER ||
-      tileType === T.PILLAR
-    );
-  }
-
-  /**
-   * Checks whether the player's hitbox overlaps solid pedestal entities (bellows or hearths).
-   */
-  function overlapsSolidEntity(nextX, nextY) {
-    const playerHalf = CONFIG.PLAYER_HITBOX_HALF;
-    const pedestalHalf = 20;
-
-    const solidEntities = [...bellowsNodes, ...hearths];
-    for (const entity of solidEntities) {
-      const overlapX = Math.abs(nextX - entity.x) < playerHalf + pedestalHalf;
-      const overlapY = Math.abs(nextY - entity.y) < playerHalf + pedestalHalf;
-      if (overlapX && overlapY) {
-        return true;
-      }
+    const T = CONFIG.TILES;
+    let C = CONFIG.COLORS;
+    const LEVEL_THEMES = {
+    1: {
+        backdropTop: "#174b35",
+        backdropBottom: "#071f18",
+        terraceBorder: "#286344",
+        goldTrim: "#e8c76a",
+        stoneLight: "#47775b",
+        stoneDark: "#31563f",
+        stoneSeam: "#203d2b",
+        courtyardBase: "#39754c",
+        courtyardInlay: "#70a96b",
+        wallBase: "#254b35",
+        wallTop: "#477653",
+        waterBase: "#145b66",
+        waterRipple: "#52b9bd",
+        pillarBase: "#365b43",
+        bridgePlank: "#8b653d",
+        bridgeTrim: "#d0a45d"
+    },
+    2: {
+        backdropTop: "#123b65",
+        backdropBottom: "#07172f",
+        terraceBorder: "#20547b",
+        goldTrim: "#8de5ef",
+        stoneLight: "#416c89",
+        stoneDark: "#294b69",
+        stoneSeam: "#1b3551",
+        courtyardBase: "#326b82",
+        courtyardInlay: "#62b9c5",
+        wallBase: "#203d5c",
+        wallTop: "#3d6b8c",
+        waterBase: "#075b91",
+        waterRipple: "#65d9f0",
+        pillarBase: "#315775",
+        bridgePlank: "#8a7658",
+        bridgeTrim: "#b9dce0"
+    },
+    3: {
+        backdropTop: "#49345f",
+        backdropBottom: "#171329",
+        terraceBorder: "#624a79",
+        goldTrim: "#f4c8e8",
+        stoneLight: "#79628a",
+        stoneDark: "#57476d",
+        stoneSeam: "#392d4c",
+        courtyardBase: "#665078",
+        courtyardInlay: "#bd83b6",
+        wallBase: "#40344f",
+        wallTop: "#70577c",
+        waterBase: "#245a70",
+        waterRipple: "#83d9df",
+        pillarBase: "#554568",
+        bridgePlank: "#87634f",
+        bridgeTrim: "#d5a7a0"
+    },
+    4: {
+        backdropTop: "#76502d",
+        backdropBottom: "#281b16",
+        terraceBorder: "#8a6039",
+        goldTrim: "#f5d18a",
+        stoneLight: "#98734e",
+        stoneDark: "#705237",
+        stoneSeam: "#4b3828",
+        courtyardBase: "#806044",
+        courtyardInlay: "#c49a62",
+        wallBase: "#4f392a",
+        wallTop: "#856143",
+        waterBase: "#24596a",
+        waterRipple: "#80cbd1",
+        pillarBase: "#654c35",
+        bridgePlank: "#9d7042",
+        bridgeTrim: "#e1bd7b"
+    },
+    5: {
+        backdropTop: "#39264f",
+        backdropBottom: "#100d20",
+        terraceBorder: "#51365f",
+        goldTrim: "#ffcc72",
+        stoneLight: "#59466d",
+        stoneDark: "#3d3152",
+        stoneSeam: "#29223c",
+        courtyardBase: "#4a3a61",
+        courtyardInlay: "#9672a8",
+        wallBase: "#29243c",
+        wallTop: "#514267",
+        waterBase: "#172f50",
+        waterRipple: "#6a9de0",
+        pillarBase: "#453858",
+        bridgePlank: "#604735",
+        bridgeTrim: "#c08b55"
+    },
+    6: {
+        backdropTop: "#594638",
+        backdropBottom: "#1c1714",
+        terraceBorder: "#765d47",
+        goldTrim: "#d9b58a",
+        stoneLight: "#8b755f",
+        stoneDark: "#5f5042",
+        stoneSeam: "#42382f",
+        courtyardBase: "#78624d",
+        courtyardInlay: "#b39a72",
+        wallBase: "#453a32",
+        wallTop: "#786452",
+        waterBase: "#354f50",
+        waterRipple: "#8eb6a8",
+        pillarBase: "#655747",
+        bridgePlank: "#8b6746",
+        bridgeTrim: "#c6a477"
+    },
+    7: {
+        backdropTop: "#171b3e",
+        backdropBottom: "#050711",
+        terraceBorder: "#34345e",
+        goldTrim: "#aaa4ed",
+        stoneLight: "#42456e",
+        stoneDark: "#292c50",
+        stoneSeam: "#1a1c38",
+        courtyardBase: "#34385e",
+        courtyardInlay: "#7775b9",
+        wallBase: "#202342",
+        wallTop: "#45476e",
+        waterBase: "#111f48",
+        waterRipple: "#707ad8",
+        pillarBase: "#34365b",
+        bridgePlank: "#51435b",
+        bridgeTrim: "#a49ac9"
+    },
+    8: {
+        backdropTop: "#81501c",
+        backdropBottom: "#25120a",
+        terraceBorder: "#a36b25",
+        goldTrim: "#ffe49a",
+        stoneLight: "#a47a3f",
+        stoneDark: "#765329",
+        stoneSeam: "#4d351d",
+        courtyardBase: "#94652c",
+        courtyardInlay: "#e0b65c",
+        wallBase: "#55351a",
+        wallTop: "#98652e",
+        waterBase: "#174c58",
+        waterRipple: "#62c9d0",
+        pillarBase: "#765027",
+        bridgePlank: "#a36d35",
+        bridgeTrim: "#f2cf83"
     }
-    return false;
-  }
+};
 
-  /**
-   * Checks all four corners of the player's collision box against the grid and solid pedestals.
-   */
-  function canMoveTo(nextX, nextY) {
-    const half = CONFIG.PLAYER_HITBOX_HALF;
-    const left = nextX - half;
-    const right = nextX + half - 0.01;
-    const top = nextY - half;
-    const bottom = nextY + half - 0.01;
+    const canvas = document.getElementById("game-canvas");
+    const ctx = canvas.getContext("2d");
 
-    const minCol = Math.floor((left - CONFIG.GRID_OFFSET_X) / CONFIG.TILE_SIZE);
-    const maxCol = Math.floor((right - CONFIG.GRID_OFFSET_X) / CONFIG.TILE_SIZE);
-    const minRow = Math.floor((top - CONFIG.GRID_OFFSET_Y) / CONFIG.TILE_SIZE);
-    const maxRow = Math.floor((bottom - CONFIG.GRID_OFFSET_Y) / CONFIG.TILE_SIZE);
-
-    for (let row = minRow; row <= maxRow; row++) {
-      for (let col = minCol; col <= maxCol; col++) {
-        if (
-          row < 0 ||
-          row >= CONFIG.GRID_ROWS ||
-          col < 0 ||
-          col >= CONFIG.GRID_COLS
-        ) {
-          return false;
-        }
-        if (isSolidTile(level1Grid[row][col])) {
-          return false;
-        }
-      }
-    }
-
-    if (overlapsSolidEntity(nextX, nextY)) {
-      return false;
-    }
-
-    return true;
-  }
-
-  function spawnFlowPulse(from, to, color) {
-    flowPulses.push({
-      fromX: from.x,
-      fromY: from.y,
-      toX: to.x,
-      toY: to.y,
-      progress: 0,
-      speed: 2.4,
-      color,
-    });
-  }
-
-  function findClosestBellowsInRange() {
-    let nearestNode = null;
-    let nearestDist = Infinity;
-
-    for (const node of bellowsNodes) {
-      const dist = Math.hypot(player.x - node.x, player.y - node.y);
-      if (dist <= CONFIG.BELLOWS.INTERACT_RADIUS && dist < nearestDist) {
-        nearestDist = dist;
-        nearestNode = node;
-      }
-    }
-
-    return nearestNode;
-  }
-
-  function handleBellowsInteract() {
-    const nearestNode = findClosestBellowsInRange();
-
-    if (!nearestNode || !nearestNode.pump()) {
-      return;
-    }
-
-    // Pump direct heat to connected hearth(s) and partial heat to linked hearths
-    nearestNode.targetHearthIds.forEach((hearthId) => {
-      const targetHearth = hearthsById.get(hearthId);
-      if (!targetHearth) {
+    if (!LEVELS || LEVELS.length === 0) {
+        console.error("No level data found!");
         return;
-      }
+    }
 
-      targetHearth.applyHeat(CONFIG.BELLOWS.HEAT_PER_PUMP);
-      spawnFlowPulse(nearestNode, targetHearth, "#ff9e44");
+    // --------------------------------------------------
+    // GAME STATE
+    // --------------------------------------------------
 
-      const sharedHeat = CONFIG.BELLOWS.HEAT_PER_PUMP * CONFIG.BELLOWS.LINKED_HEAT_SHARE;
-      targetHearth.linkedHearthIds.forEach((linkedId) => {
-        const linkedHearth = hearthsById.get(linkedId);
-        if (linkedHearth) {
-          linkedHearth.applyHeat(sharedHeat);
-          spawnFlowPulse(targetHearth, linkedHearth, "#ffd369");
+    let currentLevelIndex = 0;
+    let currentLevel = null;
+
+    let player = {
+        x: 0,
+        y: 0,
+        facingX: 0,
+        facingY: -1,
+        walkTime: 0,
+        isMoving: false
+    };
+
+    let bladders = [];
+    let bellowsNodes = [];
+    let hearths = [];
+
+    let bellowsById = new Map();
+    let hearthsById = new Map();
+
+    let flowPulses = [];
+
+    let lastTimestamp = 0;
+    let elapsedTime = 0;
+    let levelTime = 0;
+    let stabilizeTimer = 0;
+    let airPulseTimer = 0;
+
+    let hasWon = false;
+    let gameCompleted = false;
+    let dpr = 1;
+
+    // --------------------------------------------------
+    // CANVAS
+    // --------------------------------------------------
+
+    function updateCanvasResolution() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        canvas.width = CONFIG.LOGICAL_WIDTH * dpr;
+        canvas.height = CONFIG.LOGICAL_HEIGHT * dpr;
+    }
+
+    // --------------------------------------------------
+    // LEVEL LOADING
+    // --------------------------------------------------
+
+    function loadLevel(index) {
+        if (index < 0 || index >= LEVELS.length) {
+            gameCompleted = true;
+            hasWon = true;
+            return;
         }
-      });
-    });
-  }
 
-  function updateFlowPulses(dt) {
-    for (let i = flowPulses.length - 1; i >= 0; i--) {
-      flowPulses[i].progress += flowPulses[i].speed * dt;
-      if (flowPulses[i].progress >= 1) {
-        flowPulses.splice(i, 1);
-      }
+        currentLevelIndex = index;
+        currentLevel = LEVELS[index];
+
+        C = LEVEL_THEMES[currentLevel.id] || CONFIG.COLORS;
+
+        if (!currentLevel.grid ||
+            currentLevel.grid.length !== currentLevel.rows) {
+            console.error("Invalid grid for level:", currentLevel.id);
+            return;
+        }
+
+        // Check every grid row has the expected number of columns.
+        const validGrid = currentLevel.grid.every(
+            row => row.length === currentLevel.cols
+        );
+
+        if (!validGrid) {
+            console.error("Invalid grid dimensions:", currentLevel.id);
+            return;
+        }
+
+        // Create player.
+        player.x =
+            CONFIG.GRID_OFFSET_X +
+            currentLevel.spawn.col * CONFIG.TILE_SIZE;
+
+        player.y =
+            CONFIG.GRID_OFFSET_Y +
+            currentLevel.spawn.row * CONFIG.TILE_SIZE;
+
+        player.facingX = 0;
+        player.facingY = -1;
+        player.walkTime = 0;
+        player.isMoving = false;
+
+        // Create air bladders.
+        bladders = currentLevel.bladders.map(data =>
+            new AirBladder({
+                id: data.id,
+                label: data.label,
+                col: data.col,
+                row: data.row,
+                targetBellowsIds: data.targets
+            })
+        );
+
+        // Create bellows nodes.
+        bellowsNodes = currentLevel.bellows.map(data =>
+            new BellowsNode({
+                id: data.id,
+                label: data.label,
+                col: data.col,
+                row: data.row,
+                targetHearthIds: data.targets
+            })
+        );
+
+        // Create hearths.
+        hearths = currentLevel.hearths.map(data =>
+            new Hearth({
+                id: data.id,
+                label: data.label,
+                col: data.col,
+                row: data.row,
+                linkedHearthIds: data.links,
+                minTarget: currentLevel.targetMin,
+                maxTarget: currentLevel.targetMax
+            })
+        );
+
+        // Create lookup maps.
+        bellowsById = new Map(
+            bellowsNodes.map(node => [node.id, node])
+        );
+
+        hearthsById = new Map(
+            hearths.map(hearth => [hearth.id, hearth])
+        );
+
+        flowPulses = [];
+
+        levelTime = 0;
+        stabilizeTimer = 0;
+        airPulseTimer = 0;
+
+        hasWon = false;
+        gameCompleted = false;
+
+        console.log("Loaded level:", currentLevel.name);
     }
-  }
 
-  /**
-   * Updates game logic for one frame using delta time (seconds).
-   */
-  function update(dt) {
-    elapsedTime += dt;
-
-    if (Input.consumeRestart()) {
-      resetLevel();
-      return;
+    function resetLevel() {
+        loadLevel(currentLevelIndex);
     }
 
-    if (hasWon) {
-      updateFlowPulses(dt);
-      return;
+    function nextLevel() {
+        if (currentLevelIndex + 1 < LEVELS.length) {
+            loadLevel(currentLevelIndex + 1);
+        } else {
+            gameCompleted = true;
+            hasWon = true;
+        }
     }
 
-    levelTime += dt;
+    // --------------------------------------------------
+    // COLLISION
+    // --------------------------------------------------
 
-    // 1. Player movement (preserved Phase 1 axis-resolved sliding)
-    const move = Input.getMoveVector();
-    player.isMoving = move.x !== 0 || move.y !== 0;
-
-    if (player.isMoving) {
-      player.facingX = move.x;
-      player.facingY = move.y;
-      player.walkTime += dt * 10;
-
-      const stepX = move.x * CONFIG.PLAYER_SPEED * dt;
-      const stepY = move.y * CONFIG.PLAYER_SPEED * dt;
-
-      if (canMoveTo(player.x + stepX, player.y)) {
-        player.x += stepX;
-      }
-      if (canMoveTo(player.x, player.y + stepY)) {
-        player.y += stepY;
-      }
+    function isSolidTile(tileType) {
+        return (
+            tileType === T.WALL ||
+            tileType === T.WATER ||
+            tileType === T.PILLAR
+        );
     }
 
-    // 2. Update Air Bladders (compress when stood upon, supply air to bellows)
-    airPulseTimer += dt;
-    bladders.forEach((bladder) => {
-      const delivered = bladder.update(dt, player, bellowsById);
-      if (delivered > 0 && airPulseTimer >= 0.18) {
-        bladder.targetBellowsIds.forEach((bellowsId) => {
-          const node = bellowsById.get(bellowsId);
-          if (node) {
-            spawnFlowPulse(bladder, node, "#68f7c1");
-          }
+    function overlapsSolidEntity(nextX, nextY) {
+        const playerHalf = CONFIG.PLAYER_HITBOX_HALF;
+        const pedestalHalf = 20;
+
+        const solidEntities = [
+            ...bellowsNodes,
+            ...hearths
+        ];
+
+        for (const entity of solidEntities) {
+            const overlapX =
+                Math.abs(nextX - entity.x) <
+                playerHalf + pedestalHalf;
+
+            const overlapY =
+                Math.abs(nextY - entity.y) <
+                playerHalf + pedestalHalf;
+
+            if (overlapX && overlapY) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    function canMoveTo(nextX, nextY) {
+        const half = CONFIG.PLAYER_HITBOX_HALF;
+
+        const left = nextX - half;
+        const right = nextX + half - 0.01;
+        const top = nextY - half;
+        const bottom = nextY + half - 0.01;
+
+        const minCol = Math.floor(
+            (left - CONFIG.GRID_OFFSET_X) /
+            CONFIG.TILE_SIZE
+        );
+
+        const maxCol = Math.floor(
+            (right - CONFIG.GRID_OFFSET_X) /
+            CONFIG.TILE_SIZE
+        );
+
+        const minRow = Math.floor(
+            (top - CONFIG.GRID_OFFSET_Y) /
+            CONFIG.TILE_SIZE
+        );
+
+        const maxRow = Math.floor(
+            (bottom - CONFIG.GRID_OFFSET_Y) /
+            CONFIG.TILE_SIZE
+        );
+
+        for (let row = minRow; row <= maxRow; row++) {
+            for (let col = minCol; col <= maxCol; col++) {
+
+                if (
+                    row < 0 ||
+                    row >= currentLevel.rows ||
+                    col < 0 ||
+                    col >= currentLevel.cols
+                ) {
+                    return false;
+                }
+
+                if (
+                    isSolidTile(
+                        currentLevel.grid[row][col]
+                    )
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return !overlapsSolidEntity(nextX, nextY);
+    }
+
+    // --------------------------------------------------
+    // FLOW EFFECTS
+    // --------------------------------------------------
+
+    function spawnFlowPulse(from, to, color) {
+        flowPulses.push({
+            fromX: from.x,
+            fromY: from.y,
+            toX: to.x,
+            toY: to.y,
+            progress: 0,
+            speed: 2.4,
+            color: color
         });
-      }
-    });
-    if (airPulseTimer >= 0.18) {
-      airPulseTimer = 0;
     }
 
-    // 3. Update Bellows & handle Space / E pump input
-    bellowsNodes.forEach((node) => {
-      node.update(dt, player);
-      node.isPlayerNear = false;
-    });
-    const activeBellows = findClosestBellowsInRange();
-    if (activeBellows) {
-      activeBellows.isPlayerNear = true;
-    }
+    function updateFlowPulses(dt) {
+        for (let i = flowPulses.length - 1; i >= 0; i--) {
+            flowPulses[i].progress +=
+                flowPulses[i].speed * dt;
 
-    if (Input.consumeInteract()) {
-      handleBellowsInteract();
-    }
-
-    // 4. Update Hearths (gradual cooling) & check simultaneous target stabilization
-    hearths.forEach((hearth) => hearth.update(dt));
-    updateFlowPulses(dt);
-
-    const allInTarget = hearths.every((hearth) => hearth.isInTargetRange());
-    if (allInTarget) {
-      stabilizeTimer = Math.min(
-        CONFIG.LEVEL1_STABILIZE_SECONDS,
-        stabilizeTimer + dt
-      );
-      if (stabilizeTimer >= CONFIG.LEVEL1_STABILIZE_SECONDS) {
-        hasWon = true;
-      }
-    } else {
-      stabilizeTimer = Math.max(0, stabilizeTimer - dt * 1.5);
-    }
-  }
-
-  /**
-   * Draws the outer imperial garden backdrop surrounding the 12x8 terrace.
-   */
-  function drawBackdrop() {
-    const grad = ctx.createLinearGradient(0, 0, 0, CONFIG.LOGICAL_HEIGHT);
-    grad.addColorStop(0, C.backdropTop);
-    grad.addColorStop(1, C.backdropBottom);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, CONFIG.LOGICAL_WIDTH, CONFIG.LOGICAL_HEIGHT);
-
-    const x = CONFIG.GRID_OFFSET_X - 10;
-    const y = CONFIG.GRID_OFFSET_Y - 10;
-    const w = CONFIG.GRID_COLS * CONFIG.TILE_SIZE + 20;
-    const h = CONFIG.GRID_ROWS * CONFIG.TILE_SIZE + 20;
-
-    ctx.fillStyle = C.terraceBorder;
-    ctx.fillRect(x, y, w, h);
-
-    ctx.strokeStyle = C.goldTrim;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x + 3, y + 3, w - 6, h - 6);
-
-    const corners = [
-      [48, 48],
-      [CONFIG.LOGICAL_WIDTH - 48, 48],
-      [48, CONFIG.LOGICAL_HEIGHT - 48],
-      [CONFIG.LOGICAL_WIDTH - 48, CONFIG.LOGICAL_HEIGHT - 48],
-    ];
-    corners.forEach(([cx, cy]) => {
-      ctx.fillStyle = "rgba(229, 193, 108, 0.14)";
-      ctx.beginPath();
-      ctx.arc(cx, cy, 24, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = C.goldTrim;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 6, 0, Math.PI * 2);
-      ctx.fill();
-    });
-  }
-
-  /**
-   * Draws a single terrace tile at (col, row).
-   */
-  function drawTile(col, row, tileType) {
-    const size = CONFIG.TILE_SIZE;
-    const x = CONFIG.GRID_OFFSET_X + col * size;
-    const y = CONFIG.GRID_OFFSET_Y + row * size;
-    const isChecker = (col + row) % 2 === 0;
-
-    switch (tileType) {
-      case T.STONE: {
-        ctx.fillStyle = isChecker ? C.stoneLight : C.stoneDark;
-        ctx.fillRect(x, y, size, size);
-        ctx.strokeStyle = C.stoneSeam;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
-        break;
-      }
-
-      case T.COURTYARD: {
-        ctx.fillStyle = C.courtyardBase;
-        ctx.fillRect(x, y, size, size);
-        ctx.strokeStyle = C.courtyardInlay;
-        ctx.lineWidth = 2;
-        ctx.strokeRect(x + 6, y + 6, size - 12, size - 12);
-        ctx.fillStyle = "rgba(72, 213, 151, 0.12)";
-        ctx.fillRect(x + 18, y + 18, size - 36, size - 36);
-        break;
-      }
-
-      case T.WALL: {
-        ctx.fillStyle = C.wallBase;
-        ctx.fillRect(x, y, size, size);
-        ctx.fillStyle = C.wallTop;
-        ctx.fillRect(x + 4, y + 4, size - 8, size - 10);
-        ctx.strokeStyle = C.wallHighlight;
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(x + 4.5, y + 4.5, size - 9, size - 11);
-        break;
-      }
-
-      case T.WATER: {
-        ctx.fillStyle = C.waterBase;
-        ctx.fillRect(x, y, size, size);
-
-        const waveOffset = Math.sin(elapsedTime * 2 + col + row) * 3;
-        ctx.strokeStyle = C.waterRipple;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(x + 12, y + 22 + waveOffset);
-        ctx.lineTo(x + 36, y + 22 + waveOffset);
-        ctx.moveTo(x + 26, y + 44 - waveOffset);
-        ctx.lineTo(x + 52, y + 44 - waveOffset);
-        ctx.stroke();
-        break;
-      }
-
-      case T.BRIDGE: {
-        ctx.fillStyle = C.waterBase;
-        ctx.fillRect(x, y, size, size);
-
-        ctx.fillStyle = C.bridgePlank;
-        ctx.fillRect(x, y + 8, size, size - 16);
-
-        ctx.fillStyle = C.bridgeTrim;
-        ctx.fillRect(x, y + 6, size, 4);
-        ctx.fillRect(x, y + size - 10, size, 4);
-
-        ctx.strokeStyle = "rgba(0, 0, 0, 0.25)";
-        ctx.lineWidth = 2;
-        for (let px = 12; px < size; px += 16) {
-          ctx.beginPath();
-          ctx.moveTo(x + px, y + 10);
-          ctx.lineTo(x + px, y + size - 10);
-          ctx.stroke();
+            if (flowPulses[i].progress >= 1) {
+                flowPulses.splice(i, 1);
+            }
         }
-        break;
-      }
+    }
 
-      case T.PILLAR: {
-        ctx.fillStyle = isChecker ? C.stoneLight : C.stoneDark;
-        ctx.fillRect(x, y, size, size);
+    // --------------------------------------------------
+    // BELLOWS INTERACTION
+    // --------------------------------------------------
 
-        ctx.fillStyle = C.pillarShadow;
-        ctx.beginPath();
-        ctx.ellipse(x + size / 2 + 4, y + size / 2 + 6, 22, 18, 0, 0, Math.PI * 2);
-        ctx.fill();
+    function findClosestBellowsInRange() {
+        let nearestNode = null;
+        let nearestDist = Infinity;
 
-        ctx.fillStyle = C.pillarBase;
-        ctx.beginPath();
-        ctx.arc(x + size / 2, y + size / 2, 21, 0, Math.PI * 2);
-        ctx.fill();
+        for (const node of bellowsNodes) {
+            const dist = Math.hypot(
+                player.x - node.x,
+                player.y - node.y
+            );
 
-        ctx.fillStyle = C.pillarCap;
-        ctx.beginPath();
-        ctx.arc(x + size / 2, y + size / 2 - 2, 12, 0, Math.PI * 2);
-        ctx.fill();
+            if (
+                dist <= CONFIG.BELLOWS.INTERACT_RADIUS &&
+                dist < nearestDist
+            ) {
+                nearestDist = dist;
+                nearestNode = node;
+            }
+        }
+
+        return nearestNode;
+    }
+
+    function handleBellowsInteract() {
+        const nearestNode = findClosestBellowsInRange();
+
+        if (!nearestNode || !nearestNode.pump()) {
+            return;
+        }
+
+        for (const hearthId of nearestNode.targetHearthIds) {
+            const targetHearth = hearthsById.get(hearthId);
+
+            if (!targetHearth) continue;
+
+            targetHearth.applyHeat(
+                CONFIG.BELLOWS.HEAT_PER_PUMP
+            );
+
+            spawnFlowPulse(
+                nearestNode,
+                targetHearth,
+                "#ff9e44"
+            );
+
+            const sharedHeat =
+                CONFIG.BELLOWS.HEAT_PER_PUMP *
+                CONFIG.BELLOWS.LINKED_HEAT_SHARE;
+
+            for (
+                const linkedId of targetHearth.linkedHearthIds
+            ) {
+                const linkedHearth =
+                    hearthsById.get(linkedId);
+
+                if (linkedHearth) {
+                    linkedHearth.applyHeat(sharedHeat);
+
+                    spawnFlowPulse(
+                        targetHearth,
+                        linkedHearth,
+                        "#ffd369"
+                    );
+                }
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // GAME UPDATE
+    // --------------------------------------------------
+
+    function update(dt) {
+        elapsedTime += dt;
+
+        if (Input.consumeRestart()) {
+            resetLevel();
+            return;
+        }
+
+        // Victory screen interaction.
+        if (hasWon) {
+            updateFlowPulses(dt);
+
+            if (
+                !gameCompleted &&
+                Input.consumeInteract()
+            ) {
+                nextLevel();
+            }
+
+            return;
+        }
+
+        levelTime += dt;
+
+        // 1. PLAYER MOVEMENT
+
+        const move = Input.getMoveVector();
+
+        player.isMoving =
+            move.x !== 0 || move.y !== 0;
+
+        if (player.isMoving) {
+            player.facingX = move.x;
+            player.facingY = move.y;
+
+            player.walkTime += dt * 10;
+
+            const stepX =
+                move.x * CONFIG.PLAYER_SPEED * dt;
+
+            const stepY =
+                move.y * CONFIG.PLAYER_SPEED * dt;
+
+            if (canMoveTo(player.x + stepX, player.y)) {
+                player.x += stepX;
+            }
+
+            if (canMoveTo(player.x, player.y + stepY)) {
+                player.y += stepY;
+            }
+        }
+
+        // 2. AIR BLADDERS
+
+        airPulseTimer += dt;
+
+        for (const bladder of bladders) {
+            const delivered = bladder.update(
+                dt,
+                player,
+                bellowsById
+            );
+
+            if (delivered > 0 && airPulseTimer >= 0.18) {
+                for (const bellowsId of bladder.targetBellowsIds) {
+                    const node = bellowsById.get(bellowsId);
+
+                    if (node) {
+                        spawnFlowPulse(
+                            bladder,
+                            node,
+                            "#68f7c1"
+                        );
+                    }
+                }
+            }
+        }
+
+        if (airPulseTimer >= 0.18) {
+            airPulseTimer = 0;
+        }
+
+        // 3. BELLOWS
+
+        for (const node of bellowsNodes) {
+            node.update(dt, player);
+            node.isPlayerNear = false;
+        }
+
+        const activeBellows = findClosestBellowsInRange();
+
+        if (activeBellows) {
+            activeBellows.isPlayerNear = true;
+        }
+
+        if (Input.consumeInteract()) {
+            handleBellowsInteract();
+        }
+
+        // 4. HEARTHS
+
+        for (const hearth of hearths) {
+            hearth.update(dt);
+        }
+
+        updateFlowPulses(dt);
+
+        // 5. VICTORY CONDITION
+
+        const allInTarget = hearths.every(
+            hearth => hearth.isInTargetRange()
+        );
+
+        const requiredTime = currentLevel.stabilizeSeconds;
+
+        if (allInTarget) {
+            stabilizeTimer = Math.min(
+                requiredTime,
+                stabilizeTimer + dt
+            );
+
+            if (stabilizeTimer >= requiredTime) {
+                hasWon = true;
+            }
+        } else {
+            stabilizeTimer = Math.max(
+                0,
+                stabilizeTimer - dt * 1.5
+            );
+        }
+    }
+
+    // --------------------------------------------------
+    // BACKGROUND
+    // --------------------------------------------------
+
+    function drawBackdrop() {
+        const grad = ctx.createLinearGradient(
+            0,
+            0,
+            0,
+            CONFIG.LOGICAL_HEIGHT
+        );
+
+        grad.addColorStop(0, C.backdropTop);
+        grad.addColorStop(1, C.backdropBottom);
+
+        ctx.fillStyle = grad;
+
+        ctx.fillRect(
+            0,
+            0,
+            CONFIG.LOGICAL_WIDTH,
+            CONFIG.LOGICAL_HEIGHT
+        );
+
+        const x = CONFIG.GRID_OFFSET_X - 10;
+        const y = CONFIG.GRID_OFFSET_Y - 10;
+
+        const w =
+            currentLevel.cols * CONFIG.TILE_SIZE + 20;
+
+        const h =
+            currentLevel.rows * CONFIG.TILE_SIZE + 20;
+
+        ctx.fillStyle = C.terraceBorder;
+        ctx.fillRect(x, y, w, h);
 
         ctx.strokeStyle = C.goldTrim;
         ctx.lineWidth = 2;
+
+        ctx.strokeRect(
+            x + 3,
+            y + 3,
+            w - 6,
+            h - 6
+        );
+    }
+
+    // --------------------------------------------------
+    // TILE DRAWING
+    // --------------------------------------------------
+
+    function drawTile(col, row, tileType) {
+        const size = CONFIG.TILE_SIZE;
+
+        const x =
+            CONFIG.GRID_OFFSET_X + col * size;
+
+        const y =
+            CONFIG.GRID_OFFSET_Y + row * size;
+
+        const checker = (col + row) % 2 === 0;
+
+        switch (tileType) {
+
+            case T.STONE:
+                ctx.fillStyle = checker
+                    ? C.stoneLight
+                    : C.stoneDark;
+
+                ctx.fillRect(x, y, size, size);
+
+                ctx.strokeStyle = C.stoneSeam;
+                ctx.lineWidth = 1;
+
+                ctx.strokeRect(
+                    x + 0.5,
+                    y + 0.5,
+                    size - 1,
+                    size - 1
+                );
+                break;
+
+            case T.COURTYARD:
+                ctx.fillStyle = C.courtyardBase;
+                ctx.fillRect(x, y, size, size);
+
+                ctx.strokeStyle = C.courtyardInlay;
+                ctx.lineWidth = 2;
+
+                ctx.strokeRect(
+                    x + 6,
+                    y + 6,
+                    size - 12,
+                    size - 12
+                );
+
+                break;
+
+            case T.WALL:
+                ctx.fillStyle = C.wallBase;
+                ctx.fillRect(x, y, size, size);
+
+                ctx.fillStyle = C.wallTop;
+
+                ctx.fillRect(
+                    x + 4,
+                    y + 4,
+                    size - 8,
+                    size - 10
+                );
+                break;
+
+            case T.WATER:
+                ctx.fillStyle = C.waterBase;
+                ctx.fillRect(x, y, size, size);
+
+                const wave =
+                    Math.sin(elapsedTime * 2 + col + row) * 3;
+
+                ctx.strokeStyle = C.waterRipple;
+                ctx.lineWidth = 2;
+
+                ctx.beginPath();
+
+                ctx.moveTo(x + 12, y + 22 + wave);
+                ctx.lineTo(x + 36, y + 22 + wave);
+
+                ctx.moveTo(x + 26, y + 44 - wave);
+                ctx.lineTo(x + 52, y + 44 - wave);
+
+                ctx.stroke();
+                break;
+
+            case T.BRIDGE:
+                ctx.fillStyle = C.waterBase;
+                ctx.fillRect(x, y, size, size);
+
+                ctx.fillStyle = C.bridgePlank;
+
+                ctx.fillRect(
+                    x,
+                    y + 8,
+                    size,
+                    size - 16
+                );
+
+                ctx.fillStyle = C.bridgeTrim;
+
+                ctx.fillRect(x, y + 6, size, 4);
+
+                ctx.fillRect(
+                    x,
+                    y + size - 10,
+                    size,
+                    4
+                );
+                break;
+
+            case T.PILLAR:
+                ctx.fillStyle = C.pillarBase;
+
+                ctx.beginPath();
+
+                ctx.arc(
+                    x + size / 2,
+                    y + size / 2,
+                    21,
+                    0,
+                    Math.PI * 2
+                );
+
+                ctx.fill();
+                break;
+        }
+    }
+
+    function drawGrid() {
+        for (let row = 0; row < currentLevel.rows; row++) {
+            for (let col = 0; col < currentLevel.cols; col++) {
+                drawTile(
+                    col,
+                    row,
+                    currentLevel.grid[row][col]
+                );
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // CONDUITS
+    // --------------------------------------------------
+
+    function drawConduits() {
+        ctx.save();
+
+        ctx.lineCap = "round";
+
+        // Bladder to bellows.
+        for (const bladder of bladders) {
+            for (const bellowsId of bladder.targetBellowsIds) {
+                const node = bellowsById.get(bellowsId);
+
+                if (!node) continue;
+
+                ctx.strokeStyle = bladder.isSupplying
+                    ? "rgba(104,247,193,0.75)"
+                    : "rgba(90,175,145,0.38)";
+
+                ctx.lineWidth = 4;
+
+                ctx.beginPath();
+                ctx.moveTo(bladder.x, bladder.y);
+                ctx.lineTo(node.x, node.y);
+                ctx.stroke();
+            }
+        }
+
+        // Bellows to hearth.
+        for (const node of bellowsNodes) {
+            for (const hearthId of node.targetHearthIds) {
+                const hearth = hearthsById.get(hearthId);
+
+                if (!hearth) continue;
+
+                ctx.strokeStyle = "rgba(245,165,66,0.45)";
+                ctx.lineWidth = 4;
+
+                ctx.beginPath();
+                ctx.moveTo(node.x, node.y);
+                ctx.lineTo(hearth.x, hearth.y);
+                ctx.stroke();
+            }
+        }
+
+        // Linked hearths.
+        const drawnPairs = new Set();
+
+        for (const hearth of hearths) {
+            for (const linkedId of hearth.linkedHearthIds) {
+                const pair = [hearth.id, linkedId]
+                    .sort()
+                    .join("|");
+
+                if (drawnPairs.has(pair)) continue;
+
+                drawnPairs.add(pair);
+
+                const other = hearthsById.get(linkedId);
+
+                if (!other) continue;
+
+                ctx.setLineDash([8, 6]);
+
+                ctx.strokeStyle = "rgba(255,211,105,0.7)";
+                ctx.lineWidth = 3;
+
+                ctx.beginPath();
+                ctx.moveTo(hearth.x, hearth.y);
+                ctx.lineTo(other.x, other.y);
+                ctx.stroke();
+
+                ctx.setLineDash([]);
+            }
+        }
+
+        // Moving pulse dots.
+        for (const pulse of flowPulses) {
+            const px =
+                pulse.fromX +
+                (pulse.toX - pulse.fromX) * pulse.progress;
+
+            const py =
+                pulse.fromY +
+                (pulse.toY - pulse.fromY) * pulse.progress;
+
+            ctx.fillStyle = pulse.color;
+
+            ctx.beginPath();
+            ctx.arc(px, py, 5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        ctx.restore();
+    }
+
+    // --------------------------------------------------
+    // PLAYER DRAWING
+    // --------------------------------------------------
+
+    function drawPlayer() {
+        const bob = player.isMoving
+            ? Math.sin(player.walkTime) * 2.5
+            : 0;
+
+        const px = player.x;
+        const py = player.y + bob;
+
+        ctx.fillStyle = "rgba(0,0,0,0.35)";
+
         ctx.beginPath();
-        ctx.arc(x + size / 2, y + size / 2, 21, 0, Math.PI * 2);
-        ctx.stroke();
-        break;
-      }
-    }
-  }
 
-  function drawGrid() {
-    for (let row = 0; row < CONFIG.GRID_ROWS; row++) {
-      for (let col = 0; col < CONFIG.GRID_COLS; col++) {
-        drawTile(col, row, level1Grid[row][col]);
-      }
-    }
-  }
+        ctx.ellipse(
+            player.x,
+            player.y + 15,
+            16,
+            8,
+            0,
+            0,
+            Math.PI * 2
+        );
 
-  /**
-   * Draws clean conduit lines showing Bladder -> Bellows -> Hearth -> Linked Hearth connections.
-   */
-  function drawConduits() {
-    ctx.save();
-    ctx.lineCap = "round";
+        ctx.fill();
 
-    // Bladder -> Bellows air pipes
-    bladders.forEach((bladder) => {
-      bladder.targetBellowsIds.forEach((bellowsId) => {
-        const node = bellowsById.get(bellowsId);
-        if (!node) return;
-        ctx.strokeStyle = bladder.isSupplying
-          ? "rgba(104, 247, 193, 0.75)"
-          : "rgba(90, 175, 145, 0.38)";
-        ctx.lineWidth = bladder.isSupplying ? 5 : 4;
+        ctx.fillStyle = C.playerRobeDark;
+
         ctx.beginPath();
-        ctx.moveTo(bladder.x, bladder.y);
-        ctx.lineTo(node.x, node.y);
-        ctx.stroke();
-      });
-    });
+        ctx.arc(px, py + 2, 16, 0, Math.PI * 2);
+        ctx.fill();
 
-    // Twin-node bellows manifold bridge
-    if (bellowsNodes.length >= 2) {
-      ctx.strokeStyle = "rgba(104, 247, 193, 0.45)";
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.moveTo(bellowsNodes[0].x, bellowsNodes[0].y);
-      ctx.lineTo(bellowsNodes[1].x, bellowsNodes[1].y);
-      ctx.stroke();
-    }
+        ctx.fillStyle = C.playerRobe;
 
-    // Bellows -> Hearth heat pipes
-    bellowsNodes.forEach((node) => {
-      node.targetHearthIds.forEach((hearthId) => {
-        const hearth = hearthsById.get(hearthId);
-        if (!hearth) return;
-        ctx.strokeStyle = "rgba(245, 165, 66, 0.45)";
-        ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.moveTo(node.x, node.y);
-        ctx.lineTo(hearth.x, hearth.y);
-        ctx.stroke();
-      });
-    });
+        ctx.arc(px, py, 14, 0, Math.PI * 2);
+        ctx.fill();
 
-    // Hearth <-> Hearth thermal link
-    const drawnPairs = new Set();
-    hearths.forEach((hearth) => {
-      hearth.linkedHearthIds.forEach((otherId) => {
-        const pairKey = [hearth.id, otherId].sort().join("|");
-        if (drawnPairs.has(pairKey)) return;
-        drawnPairs.add(pairKey);
+        const lx = px + player.facingX * 15;
+        const ly = py + player.facingY * 15;
 
-        const other = hearthsById.get(otherId);
-        if (!other) return;
+        ctx.fillStyle = C.playerLantern;
 
-        ctx.setLineDash([8, 6]);
-        ctx.strokeStyle = "rgba(255, 211, 105, 0.7)";
-        ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.moveTo(hearth.x, hearth.y);
-        ctx.lineTo(other.x, other.y);
+        ctx.arc(lx, ly, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = C.playerHat;
+
+        ctx.beginPath();
+        ctx.arc(px, py - 2, 9, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#7ef3bf";
+
+        ctx.beginPath();
+        ctx.arc(px, py - 2, 3, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // --------------------------------------------------
+    // TIMER
+    // --------------------------------------------------
+
+    function formatTime(seconds) {
+        const mins = Math.floor(seconds / 60);
+        const secs = Math.floor(seconds % 60);
+        const tenths = Math.floor((seconds % 1) * 10);
+
+        return (
+            String(mins).padStart(2, "0") +
+            ":" +
+            String(secs).padStart(2, "0") +
+            "." +
+            tenths
+        );
+    }
+
+    // --------------------------------------------------
+    // HUD
+    // --------------------------------------------------
+
+    function drawHud() {
+        ctx.fillStyle = C.goldTrim;
+
+        ctx.font = '700 14px "Segoe UI", sans-serif';
+        ctx.textAlign = "left";
+
+        ctx.fillText(
+            "Level " + currentLevel.id + ": " + currentLevel.name,
+            CONFIG.GRID_OFFSET_X,
+            34
+        );
+
+        const requiredTime = currentLevel.stabilizeSeconds;
+
+        const ratio = requiredTime > 0
+            ? stabilizeTimer / requiredTime
+            : 0;
+
+        const barW = 190;
+        const barH = 12;
+
+        const barX =
+            CONFIG.LOGICAL_WIDTH / 2 - barW / 2;
+
+        const barY = 23;
+
+        ctx.fillStyle = "#e8f3ee";
+        ctx.font = '600 12px "Segoe UI", sans-serif';
+        ctx.textAlign = "center";
+
+        ctx.fillText(
+            "Stabilize all hearths: " +
+            stabilizeTimer.toFixed(1) +
+            " / " +
+            requiredTime.toFixed(1) +
+            "s",
+            barX + barW / 2,
+            17
+        );
+
+        ctx.fillStyle = "#0e1d19";
+        ctx.fillRect(barX, barY, barW, barH);
+
+        ctx.fillStyle = "#5af0b4";
+
+        ctx.fillRect(
+            barX + 1,
+            barY + 1,
+            (barW - 2) * ratio,
+            barH - 2
+        );
+
+        ctx.strokeStyle = "#488573";
+        ctx.strokeRect(barX, barY, barW, barH);
+
+        ctx.fillStyle = "#e8f3ee";
+        ctx.font = '700 14px "Segoe UI", sans-serif';
+        ctx.textAlign = "right";
+
+        ctx.fillText(
+            "Time: " + formatTime(levelTime),
+            CONFIG.GRID_OFFSET_X +
+            currentLevel.cols * CONFIG.TILE_SIZE,
+            34
+        );
+
+        // Instructions.
+        let hint =
+            "Stand on air bladders, then approach bellows and press SPACE / E.";
+
+        if (hearths.every(h => h.isInTargetRange())) {
+            hint = "All hearths are balanced! Keep them stable!";
+        } else if (bellowsNodes.some(n => n.canPump())) {
+            hint = "Bellows ready! Approach a node and press SPACE / E.";
+        }
+
+        ctx.fillStyle = "rgba(232,243,238,0.9)";
+        ctx.font = '600 13px "Segoe UI", sans-serif';
+        ctx.textAlign = "center";
+
+        ctx.fillText(
+            hint,
+            CONFIG.LOGICAL_WIDTH / 2,
+            CONFIG.LOGICAL_HEIGHT - 22
+        );
+    }
+
+    // --------------------------------------------------
+    // VICTORY SCREEN
+    // --------------------------------------------------
+
+    function drawVictoryOverlay() {
+        ctx.fillStyle = "rgba(7,16,14,0.78)";
+
+        ctx.fillRect(
+            0,
+            0,
+            CONFIG.LOGICAL_WIDTH,
+            CONFIG.LOGICAL_HEIGHT
+        );
+
+        const boxW = 460;
+        const boxH = 220;
+
+        const boxX =
+            (CONFIG.LOGICAL_WIDTH - boxW) / 2;
+
+        const boxY =
+            (CONFIG.LOGICAL_HEIGHT - boxH) / 2;
+
+        ctx.fillStyle = "#10241f";
+
+        ctx.beginPath();
+
+        ctx.roundRect(
+            boxX,
+            boxY,
+            boxW,
+            boxH,
+            14
+        );
+
+        ctx.fill();
+
+        ctx.strokeStyle = C.goldTrim;
+        ctx.lineWidth = 2.5;
         ctx.stroke();
-        ctx.setLineDash([]);
-      });
-    });
 
-    // Traveling air & heat pulse dots
-    flowPulses.forEach((pulse) => {
-      const px = pulse.fromX + (pulse.toX - pulse.fromX) * pulse.progress;
-      const py = pulse.fromY + (pulse.toY - pulse.fromY) * pulse.progress;
-      ctx.fillStyle = pulse.color;
-      ctx.beginPath();
-      ctx.arc(px, py, 5, 0, Math.PI * 2);
-      ctx.fill();
-    });
+        ctx.textAlign = "center";
 
-    ctx.restore();
-  }
+        ctx.fillStyle = "#68f7c1";
+        ctx.font = '800 27px "Segoe UI", sans-serif';
 
-  /**
-   * Draws the Imperial Forge Keeper character with facing direction & walk bob.
-   */
-  function drawPlayer() {
-    const bob = player.isMoving ? Math.sin(player.walkTime) * 2.5 : 0;
-    const px = player.x;
-    const py = player.y + bob;
+        if (gameCompleted) {
+            ctx.fillText(
+                "Imperial Forge Restored!",
+                CONFIG.LOGICAL_WIDTH / 2,
+                boxY + 58
+            );
+        } else {
+            ctx.fillText(
+                "Level " + currentLevel.id + " Complete!",
+                CONFIG.LOGICAL_WIDTH / 2,
+                boxY + 58
+            );
+        }
 
-    ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
-    ctx.beginPath();
-    ctx.ellipse(player.x, player.y + 15, 16, 8, 0, 0, Math.PI * 2);
-    ctx.fill();
+        ctx.fillStyle = "#e8f3ee";
+        ctx.font = '600 15px "Segoe UI", sans-serif';
 
-    ctx.fillStyle = C.playerRobeDark;
-    ctx.beginPath();
-    ctx.arc(px, py + 2, 16, 0, Math.PI * 2);
-    ctx.fill();
+        ctx.fillText(
+            "All sacred hearths have been stabilized.",
+            CONFIG.LOGICAL_WIDTH / 2,
+            boxY + 100
+        );
 
-    ctx.fillStyle = C.playerRobe;
-    ctx.beginPath();
-    ctx.arc(px, py, 14, 0, Math.PI * 2);
-    ctx.fill();
+        ctx.fillStyle = C.goldTrim;
+        ctx.font = '700 15px "Segoe UI", sans-serif';
 
-    const lx = px + player.facingX * 15;
-    const ly = py + player.facingY * 15;
-    ctx.fillStyle = C.playerLantern;
-    ctx.beginPath();
-    ctx.arc(lx, ly, 4.5, 0, Math.PI * 2);
-    ctx.fill();
+        if (gameCompleted) {
+            ctx.fillText(
+                "You completed all available levels!",
+                CONFIG.LOGICAL_WIDTH / 2,
+                boxY + 145
+            );
 
-    ctx.fillStyle = C.playerHat;
-    ctx.beginPath();
-    ctx.arc(px, py - 2, 9, 0, Math.PI * 2);
-    ctx.fill();
+            ctx.fillText(
+                "Press R to play again",
+                CONFIG.LOGICAL_WIDTH / 2,
+                boxY + 185
+            );
+        } else {
+            ctx.fillText(
+                "Press SPACE / E for Next Level",
+                CONFIG.LOGICAL_WIDTH / 2,
+                boxY + 145
+            );
 
-    ctx.strokeStyle = "#5c4618";
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    ctx.fillStyle = "#7ef3bf";
-    ctx.beginPath();
-    ctx.arc(px, py - 2, 3, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  function formatTime(seconds) {
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    const tenths = Math.floor((seconds % 1) * 10);
-    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${tenths}`;
-  }
-
-  /**
-   * Draws top HUD (level title, hold timer bar, elapsed clock) and bottom helper text.
-   */
-  function drawHud() {
-    // Top bar inside upper terrace margin
-    ctx.fillStyle = C.goldTrim;
-    ctx.font = '700 14px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = "left";
-    ctx.fillText("Level 1: Courtyard of First Breath", CONFIG.GRID_OFFSET_X, 34);
-
-    // Stabilization Hold Progress Bar
-    const holdRatio = stabilizeTimer / CONFIG.LEVEL1_STABILIZE_SECONDS;
-    const barW = 190;
-    const barH = 12;
-    const barX = CONFIG.LOGICAL_WIDTH / 2 - barW / 2 + 24;
-    const barY = 23;
-
-    ctx.fillStyle = "#e8f3ee";
-    ctx.font = '600 12px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = "center";
-    ctx.fillText(
-      `Stabilize Both Hearths (65°–85°): ${stabilizeTimer.toFixed(1)} / ${CONFIG.LEVEL1_STABILIZE_SECONDS.toFixed(1)}s`,
-      barX + barW / 2,
-      17
-    );
-
-    ctx.fillStyle = "#0e1d19";
-    ctx.fillRect(barX, barY, barW, barH);
-    ctx.fillStyle = holdRatio > 0 ? "#5af0b4" : "#2f574b";
-    ctx.fillRect(barX + 1, barY + 1, (barW - 2) * holdRatio, barH - 2);
-    ctx.strokeStyle = "#488573";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(barX, barY, barW, barH);
-
-    // Elapsed Level Timer (top right)
-    ctx.fillStyle = "#e8f3ee";
-    ctx.font = '700 14px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = "right";
-    ctx.fillText(
-      `Time: ${formatTime(levelTime)}`,
-      CONFIG.GRID_OFFSET_X + CONFIG.GRID_COLS * CONFIG.TILE_SIZE,
-      34
-    );
-
-    // Dynamic contextual guide in bottom margin
-    let hintText =
-      "Step on Air A / Air B to charge the two-node bellows, then press SPACE or E near Node A / Node B.";
-    const bothCharged = bellowsNodes.some((n) => n.canPump());
-    if (hearths.every((h) => h.isInTargetRange())) {
-      hintText = "Both hearths are in target range (65°–85°) — hold steady!";
-    } else if (bothCharged) {
-      hintText = "Bellows pressurized! Stand next to Node A or Node B and press SPACE / E to pump heat.";
+            ctx.fillText(
+                "Press R to replay this level",
+                CONFIG.LOGICAL_WIDTH / 2,
+                boxY + 185
+            );
+        }
     }
 
-    ctx.fillStyle = "rgba(232, 243, 238, 0.8)";
-    ctx.font = '600 13px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = "center";
-    ctx.fillText(hintText, CONFIG.LOGICAL_WIDTH / 2, CONFIG.LOGICAL_HEIGHT - 22);
-  }
+    // --------------------------------------------------
+    // RENDER
+    // --------------------------------------------------
 
-  /**
-   * Draws clean Victory overlay when both linked hearths hold target temperature for 2.5s.
-   */
-  function drawVictoryOverlay() {
-    ctx.fillStyle = "rgba(7, 16, 14, 0.72)";
-    ctx.fillRect(0, 0, CONFIG.LOGICAL_WIDTH, CONFIG.LOGICAL_HEIGHT);
+    function render() {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const boxW = 420;
-    const boxH = 190;
-    const boxX = (CONFIG.LOGICAL_WIDTH - boxW) / 2;
-    const boxY = (CONFIG.LOGICAL_HEIGHT - boxH) / 2;
+        ctx.clearRect(
+            0,
+            0,
+            CONFIG.LOGICAL_WIDTH,
+            CONFIG.LOGICAL_HEIGHT
+        );
 
-    ctx.fillStyle = "#10241f";
-    ctx.beginPath();
-    ctx.roundRect(boxX, boxY, boxW, boxH, 14);
-    ctx.fill();
+        drawBackdrop();
+        drawGrid();
+        drawConduits();
 
-    ctx.strokeStyle = C.goldTrim;
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
+        for (const bladder of bladders) {
+            bladder.draw(ctx);
+        }
 
-    ctx.fillStyle = "#68f7c1";
-    ctx.font = '800 26px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = "center";
-    ctx.fillText("Level 1 Complete!", CONFIG.LOGICAL_WIDTH / 2, boxY + 56);
+        for (const node of bellowsNodes) {
+            node.draw(ctx);
+        }
 
-    ctx.fillStyle = "#e8f3ee";
-    ctx.font = '600 15px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(
-      `Both linked hearths stabilized in ${formatTime(levelTime)}`,
-      CONFIG.LOGICAL_WIDTH / 2,
-      boxY + 96
-    );
+        for (const hearth of hearths) {
+            hearth.draw(ctx);
+        }
 
-    ctx.fillStyle = C.goldTrim;
-    ctx.font = '600 14px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(
-      "Press R (or tap Reset) to play again",
-      CONFIG.LOGICAL_WIDTH / 2,
-      boxY + 142
-    );
-  }
+        drawPlayer();
+        drawHud();
 
-  /**
-   * Renders the full frame in logical 960x640 coordinates.
-   */
-  function render() {
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, CONFIG.LOGICAL_WIDTH, CONFIG.LOGICAL_HEIGHT);
-
-    drawBackdrop();
-    drawGrid();
-    drawConduits();
-    bladders.forEach((bladder) => bladder.draw(ctx));
-    bellowsNodes.forEach((node) => node.draw(ctx));
-    hearths.forEach((hearth) => hearth.draw(ctx));
-    drawPlayer();
-    drawHud();
-
-    if (hasWon) {
-      drawVictoryOverlay();
-    }
-  }
-
-  /**
-   * Core requestAnimationFrame loop with clamped delta time.
-   */
-  function gameLoop(timestamp) {
-    if (!lastTimestamp) {
-      lastTimestamp = timestamp;
+        if (hasWon) {
+            drawVictoryOverlay();
+        }
     }
 
-    const rawDt = (timestamp - lastTimestamp) / 1000;
-    const dt = Math.min(rawDt, 0.05);
-    lastTimestamp = timestamp;
+    // --------------------------------------------------
+    // GAME LOOP
+    // --------------------------------------------------
 
-    update(dt);
-    render();
+    function gameLoop(timestamp) {
+        if (!lastTimestamp) {
+            lastTimestamp = timestamp;
+        }
 
-    window.requestAnimationFrame(gameLoop);
-  }
+        const rawDt =
+            (timestamp - lastTimestamp) / 1000;
 
-  function init() {
-    updateCanvasResolution();
-    window.addEventListener("resize", updateCanvasResolution);
-    Input.init();
-    window.requestAnimationFrame(gameLoop);
-  }
+        const dt = Math.min(rawDt, 0.05);
 
-  init();
+        lastTimestamp = timestamp;
+
+        update(dt);
+        render();
+
+        window.requestAnimationFrame(gameLoop);
+    }
+
+    // --------------------------------------------------
+    // INITIALIZATION
+    // --------------------------------------------------
+
+    function init() {
+        updateCanvasResolution();
+
+        window.addEventListener(
+            "resize",
+            updateCanvasResolution
+        );
+
+        Input.init();
+
+        loadLevel(0);
+
+        window.requestAnimationFrame(gameLoop);
+    }
+
+    init();
+
 })();
+
